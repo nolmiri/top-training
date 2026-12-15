@@ -25,6 +25,12 @@
   button:hover:not(:disabled){ background:#2e4262; }
   button:disabled{ opacity:.45; cursor:default; }
   button.primary{ background:#1d5fa8; border-color:#7db8ec; font-weight:700; }
+  a.backBtn{
+    display:inline-flex; align-items:center; min-height:2.25rem;
+    background:#24344d; color:#fff; border:1px solid #5b7496; border-radius:8px;
+    padding:8px 16px; text-decoration:none; cursor:pointer;
+  }
+  a.backBtn:hover{ background:#2e4262; }
   select{
     background:#16233a; color:#eef2f8; border:1px solid #5b7496; border-radius:8px; padding:6px 8px;
   }
@@ -159,6 +165,7 @@
 <button id="judgeBtn" type="button">判定</button>
 
 <div id="bar" class="panel">
+  <a class="backBtn" href="https://nolmiri.github.io/top-training/top_p5_o_2.html">← 2D版に戻る</a>
   <button id="nextBtn" type="button" class="primary">開始</button>
   <label class="chk"><input type="checkbox" id="showSpots">ガイドを表示する</label>
   <label class="chk"><input type="checkbox" id="sound" checked>音</label>
