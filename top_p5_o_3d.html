@@ -84,6 +84,8 @@
   #bar label{ font-size:12px; color:#b9cadd; display:flex; align-items:center; gap:5px; }
   #bar .chk{ min-height:36px; padding:0 4px; cursor:pointer; }
   #bar input[type="checkbox"]{ width:18px; height:18px; accent-color:#57b6ff; }
+  #padStatus{ font-size:12px; color:#8fa3bd; white-space:nowrap; }
+  #padStatus.on{ color:#75e6a3; }
   #nextBtn{ font-size:16px; padding:8px 26px; }
   /* ---------- camera panel ---------- */
   #camBox{
@@ -93,6 +95,8 @@
   #camBox summary{ cursor:pointer; font-weight:700; min-height:32px; display:flex; align-items:center; }
   #camBox label{ display:block; margin:7px 0 2px; color:#b9cadd; }
   #camBox input[type="range"]{ width:100%; min-height:32px; accent-color:#57b6ff; }
+  #camBox .chk{ display:flex; align-items:center; gap:6px; min-height:32px; margin:4px 0 0; cursor:pointer; }
+  #camBox .chk input[type="checkbox"]{ width:17px; height:17px; accent-color:#57b6ff; }
   #camBox .row{ display:flex; gap:6px; margin-top:8px; }
   #camBox .row button{ flex:1; padding:6px 4px; font-size:12.5px; }
   #help{
@@ -157,6 +161,7 @@
   <button id="nextBtn" type="button" class="primary">開始</button>
   <label class="chk"><input type="checkbox" id="showSpots">ガイドを表示する</label>
   <label class="chk"><input type="checkbox" id="sound" checked>音</label>
+  <span id="padStatus" title="ゲームパッドを接続してボタンを押すと認識されます">パッド未接続</span>
 </div>
 </div>
 <div id="countdown">3</div>
@@ -165,7 +170,9 @@
 <div id="help" class="panel">
   WASD：移動（カメラ基準）／ Shift：ダッシュ<br>
   マウスドラッグ：カメラ回転 ／ ホイール：距離<br>
-  Enter：その場で判定 ／ R：カメラリセット
+  Enter：その場で判定 ／ R：カメラリセット<br>
+  パッド：左スティック移動 ／ 右スティックカメラ<br>
+  ○・×：開始・判定 ／ L1・R1：距離 ／ R3：カメラリセット
 </div>
 
 <details id="camBox" class="panel" open>
@@ -174,6 +181,7 @@
   <input type="range" id="camSpeed" min="0" max="100" step="1" value="80">
   <label>カメラ距離 <span id="distVal"></span></label>
   <input type="range" id="dist" min="9" max="36" step="0.5" value="23">
+  <label class="chk"><input type="checkbox" id="camInvertY">カメラ上下反転</label>
   <div class="row">
     <button id="camReset" type="button">正面に戻す</button>
     <button id="camTop" type="button">俯瞰にする</button>
@@ -309,8 +317,8 @@ key.shadow.camera.top=26; key.shadow.camera.bottom=-26;
 scene.add(key);
 var rim=new THREE.DirectionalLight(0x6fa8ff,0.7);
 rim.position.set(-20,14,-18); scene.add(rim);
-var coreLight=new THREE.PointLight(0xff9a3c,60,40,1.8);
-coreLight.position.set(0,4,0); scene.add(coreLight);
+var coreLight=new THREE.PointLight(0xff9a3c,90,44,1.8);
+coreLight.position.set(0,6,0); scene.add(coreLight);
 
 /* --- 星空 --- */
 (function(){
@@ -647,13 +655,14 @@ function drawMonitorCenter(dir){
     return holder;
   }
 
-  // 主列：中央オメガに沿って弧を描く7枚（中央が検知パネル）
+  // 主列：巨大な中央オメガ（リング半径7）のすぐ外側に沿って
+  // 弧を描く7枚（中央が検知パネル）
   for(var i=-3;i<=3;i++){
     var theta=i*0.46, center=(i===0);
-    var w=center?3.0:2.05-Math.abs(i)*0.07;
-    var h=center?1.7:1.22-Math.abs(i)*0.05;
-    var y=center?3.6:3.38+(Math.abs(i)%2)*0.18-Math.abs(i)*0.04;
-    var radius=center?5.3:5.55;
+    var w=center?4.3:2.95-Math.abs(i)*0.1;
+    var h=center?2.45:1.75-Math.abs(i)*0.07;
+    var y=center?6.1:5.85+(Math.abs(i)%2)*0.22-Math.abs(i)*0.05;
+    var radius=center?7.9:8.15;
     addPanel(theta,radius,y,w,h,
       center?monitorCenterTex:sideTex[Math.abs(i)%3],
       center?0.96:0.88,
@@ -663,7 +672,7 @@ function drawMonitorCenter(dir){
   }
   // 後列：少し奥・上に浮かぶ小さいパネル（重なりの層）
   [-2,-1,1,2].forEach(function(k,idx){
-    addPanel(k*0.46+0.23,6.9,5.15+(idx%2)*0.3,2.0,1.1,
+    addPanel(k*0.46+0.23,9.9,8.6+(idx%2)*0.35,2.8,1.55,
       sideTex[idx%3],0.58,-0.3,(idx%2===0?-0.05:0.05),2.2+idx*1.3);
   });
 
@@ -672,20 +681,20 @@ function drawMonitorCenter(dir){
     color:0x22d3ee,transparent:true,opacity:0.16,depthWrite:false,
     blending:THREE.AdditiveBlending,side:THREE.DoubleSide
   });
-  var arc=new THREE.Mesh(new THREE.RingGeometry(4.55,6.15,72,1,Math.PI/2-1.38,2.76),arcMat);
+  var arc=new THREE.Mesh(new THREE.RingGeometry(6.9,8.9,72,1,Math.PI/2-1.38,2.76),arcMat);
   arc.rotation.x=-Math.PI/2; arc.position.y=0.06; arc.renderOrder=3;
   monitorGroup.add(arc);
   monitorParts.arcGlow=arcMat;
 
   // 床ガイド：中央からモニター側へ伸びる光の帯＋外向きシェブロン
   var stripMat=new THREE.MeshBasicMaterial({color:0x38bdf8,transparent:true,opacity:0.16,depthWrite:false});
-  var guide=new THREE.Mesh(new THREE.PlaneGeometry(1.1,4.6),stripMat);
-  guide.rotation.x=-Math.PI/2; guide.position.set(0,0.075,-3.1); guide.renderOrder=3;
+  var guide=new THREE.Mesh(new THREE.PlaneGeometry(1.4,7.6),stripMat);
+  guide.rotation.x=-Math.PI/2; guide.position.set(0,0.075,-4.6); guide.renderOrder=3;
   monitorGroup.add(guide);
   monitorParts.strip=stripMat;
-  [-4.6,-3.4,-2.2].forEach(function(z){
+  [-8.0,-6.6,-5.2].forEach(function(z){
     var chevMat=new THREE.MeshBasicMaterial({color:0x7dd3fc,transparent:true,opacity:0.85,depthWrite:false});
-    var chev=new THREE.Mesh(new THREE.ConeGeometry(0.55,1.05,24),chevMat);
+    var chev=new THREE.Mesh(new THREE.ConeGeometry(0.7,1.3,24),chevMat);
     chev.rotation.x=-Math.PI/2; // 先端がモニター側を向く
     chev.scale.set(1,1,0.14);
     chev.position.set(0,0.1,z); chev.renderOrder=4;
@@ -711,31 +720,35 @@ function refreshDetectionVisibility(){
   if(monitorParts.ground) monitorParts.ground.forEach(function(m){ m.visible=guide; });
 }
 
-/* --- ボス（オメガ / 虫オメガ） --- */
+/* --- ボス（オメガ / 虫オメガ） ---
+   中央オメガは実戦通りクソデカに：体直径約10.2（キャラの
+   身長の4倍超）、リング直径14でフィールド中央に鎮座する。
+   コリジョンはなし（中を通り抜けられる）。 */
+var OMEGA_Y=6.0;
 function buildOmega(){
   var g=new THREE.Group();
   var metal=new THREE.MeshStandardMaterial({color:0xaebbd2,roughness:0.38,metalness:0.65,emissive:0x1c2a44,emissiveIntensity:0.55});
   var dark=new THREE.MeshStandardMaterial({color:0x5d739c,roughness:0.45,metalness:0.7,emissive:0x101c30,emissiveIntensity:0.5});
-  var body=new THREE.Mesh(new THREE.SphereGeometry(1.55,36,26),metal);
+  var body=new THREE.Mesh(new THREE.SphereGeometry(5.1,48,34),metal);
   body.scale.set(1,0.92,1); body.castShadow=true; g.add(body);
-  var shell=new THREE.Mesh(new THREE.SphereGeometry(1.72,36,18,0,Math.PI*2,0,Math.PI*0.52),dark);
+  var shell=new THREE.Mesh(new THREE.SphereGeometry(5.65,48,24,0,Math.PI*2,0,Math.PI*0.52),dark);
   shell.castShadow=true; g.add(shell);
-  var core=new THREE.Mesh(new THREE.SphereGeometry(0.52,24,18),
+  var core=new THREE.Mesh(new THREE.SphereGeometry(1.55,28,20),
     new THREE.MeshStandardMaterial({color:0x1a0d02,emissive:0xff8a2a,emissiveIntensity:2.6}));
-  core.position.set(0,-0.1,-1.32); g.add(core); g.userData.core=core;
-  var ring=new THREE.Mesh(new THREE.TorusGeometry(2.35,0.13,12,64),
+  core.position.set(0,-0.2,-4.6); g.add(core); g.userData.core=core;
+  var ring=new THREE.Mesh(new THREE.TorusGeometry(7.0,0.38,14,88),
     new THREE.MeshStandardMaterial({color:0xb9c6da,roughness:0.25,metalness:0.95,emissive:0x2c5f9e,emissiveIntensity:0.5}));
   ring.rotation.x=Math.PI/2.35; ring.castShadow=true; g.add(ring); g.userData.ring=ring;
   for(var k=0;k<4;k++){
     var a=k*Math.PI/2+Math.PI/4;
-    var claw=new THREE.Mesh(new THREE.ConeGeometry(0.34,1.7,10),dark);
-    claw.position.set(Math.cos(a)*1.95,-0.85,Math.sin(a)*1.95);
+    var claw=new THREE.Mesh(new THREE.ConeGeometry(1.0,5.2,12),dark);
+    claw.position.set(Math.cos(a)*6.3,-2.6,Math.sin(a)*6.3);
     claw.rotation.z=Math.cos(a)*0.5; claw.rotation.x=-Math.sin(a)*0.5;
     claw.rotation.x+=Math.PI; claw.castShadow=true; g.add(claw);
   }
-  var label=textSprite("オメガ",{color:"#ffd9a8",fontSize:46,scale:3.1,bg:"rgba(16,22,38,0.72)",border:"#94a3b8"});
-  label.position.y=2.75; g.add(label);
-  g.position.y=3.1;
+  var label=textSprite("オメガ",{color:"#ffd9a8",fontSize:46,scale:3.4,bg:"rgba(16,22,38,0.72)",border:"#94a3b8"});
+  label.position.y=6.7; g.add(label);
+  g.position.y=OMEGA_Y;
   return g;
 }
 function buildBug(){
@@ -939,6 +952,8 @@ function inDetectionArea(pos){
    カメラの上下操作はドラッグで camPitch を変える形で継続する。 */
 function tiltToPitch(v){ return (6+62*Math.pow(v/100,2))*Math.PI/180; }
 var camYaw=0, camPitch=tiltToPitch(80), camDist=23, camSpeed=80;
+/* カメラ上下反転（右スティック・マウスドラッグ共通）。デフォルトはオフ */
+var camInvertY=false;
 function effectivePitch(){
   return Math.max(3*Math.PI/180,Math.min(82*Math.PI/180,camPitch));
 }
@@ -951,6 +966,7 @@ function syncCamUI(){
 }
 $("camSpeed").addEventListener("input",function(){ camSpeed=+$("camSpeed").value; syncCamUI(); });
 $("dist").addEventListener("input",function(){ camDist=+$("dist").value; syncCamUI(); });
+$("camInvertY").addEventListener("change",function(){ camInvertY=$("camInvertY").checked; });
 function resetCamera(){
   camYaw=0; camPitch=tiltToPitch(80);
   camDist=23; camSpeed=80; syncCamUI();
@@ -986,9 +1002,9 @@ cvs.addEventListener("pointermove",function(e){
   pointers.set(e.pointerId,{x:e.clientX,y:e.clientY});
   if(pointers.size===1){
     camYaw-=dx*0.0052*speedFactor();
-    // ドラッグ上下で俯仰（camPitch）を変更
+    // ドラッグ上下で俯仰（camPitch）を変更（上下反転設定を反映）
     camPitch=Math.max(3*Math.PI/180,Math.min(77*Math.PI/180,
-      camPitch+dy*0.0042*speedFactor()));
+      camPitch+dy*(camInvertY?-1:1)*0.0042*speedFactor()));
   }else if(pointers.size===2){
     var pts=Array.from(pointers.values());
     var d=Math.hypot(pts[0].x-pts[1].x,pts[0].y-pts[1].y);
@@ -1031,6 +1047,96 @@ joyEl.addEventListener("pointerup",joyEnd);
 joyEl.addEventListener("pointercancel",joyEnd);
 $("judgeBtn").addEventListener("click",function(){ if(state==="active") judge(false); });
 
+/* ================= ゲームパッド =================
+   Gamepad APIを毎フレームポーリングする。
+   左スティック：キャラ移動（カメラ基準、アナログ速度）
+   右スティック：カメラ回転（左右＋上下、カメラ速度設定に連動）
+   ○・×（ボタン0/1）：開始・判定、L1/R1（4/5）：カメラ距離、
+   R3（11）／スタート（9）：カメラリセット。
+   標準マッピング（axes 0,1=左 / 2,3=右）を前提とする。 */
+var padMove={x:0,y:0};       // 左スティック（x=右+, y=下+）
+var padPrevButtons=[];       // ボタンのエッジ検出用
+var padConnectedId=null;     // 接続表示の更新判定用
+var PAD_DEADZONE=0.16;
+function applyDeadzone(x,y){
+  var mag=Math.hypot(x,y);
+  if(mag<PAD_DEADZONE||mag===0) return {x:0,y:0};
+  var scaled=Math.min(1,(mag-PAD_DEADZONE)/(1-PAD_DEADZONE));
+  return {x:x/mag*scaled, y:y/mag*scaled};
+}
+function setPadStatus(pad){
+  var id=pad?pad.id:null;
+  if(id===padConnectedId) return;
+  padConnectedId=id;
+  var el=$("padStatus");
+  if(pad){
+    el.textContent="パッド接続中";
+    el.classList.add("on");
+    el.title=pad.id;
+  }else{
+    el.textContent="パッド未接続";
+    el.classList.remove("on");
+    el.title="ゲームパッドを接続してボタンを押すと認識されます";
+    padMove.x=padMove.y=0;
+    padPrevButtons=[];
+  }
+}
+window.addEventListener("gamepadconnected",function(e){ setPadStatus(e.gamepad); });
+window.addEventListener("gamepaddisconnected",function(){ setPadStatus(null); });
+function pollGamepad(dt){
+  var pads=[];
+  try{ pads=navigator.getGamepads?navigator.getGamepads():[]; }catch(e){ pads=[]; }
+  var pad=null;
+  for(var i=0;i<pads.length;i++){
+    var p=pads[i];
+    if(!p||!p.connected) continue;
+    if(p.axes.length>=4){ pad=p; break; }
+    if(!pad&&p.axes.length>=2) pad=p;
+  }
+  setPadStatus(pad);
+  if(!pad){ padMove.x=padMove.y=0; return; }
+
+  // 左スティック → 移動（十字キーも併用可）
+  var left=applyDeadzone(pad.axes[0]||0,pad.axes[1]||0);
+  padMove.x=left.x; padMove.y=left.y;
+  var btn=function(idx){ return !!(pad.buttons[idx]&&pad.buttons[idx].pressed); };
+  if(btn(14)) padMove.x-=1;
+  if(btn(15)) padMove.x+=1;
+  if(btn(12)) padMove.y-=1;
+  if(btn(13)) padMove.y+=1;
+
+  // 右スティック → カメラ回転（小さな傾きではゆっくり回るようカーブを付ける）
+  if(pad.axes.length>=4){
+    var right=applyDeadzone(pad.axes[2]||0,pad.axes[3]||0);
+    var curve=function(v){ return Math.sign(v)*Math.pow(Math.abs(v),1.4); };
+    camYaw-=curve(right.x)*2.2*speedFactor()*dt;
+    // 上下は反転設定（カメラ設定のトグル）を反映
+    camPitch=Math.max(3*Math.PI/180,Math.min(77*Math.PI/180,
+      camPitch+curve(right.y)*(camInvertY?-1:1)*1.5*speedFactor()*dt));
+  }
+
+  // L1：距離を伸ばす / R1：距離を縮める
+  if(btn(4)||btn(5)){
+    camDist=Math.max(9,Math.min(36,camDist+((btn(4)?1:0)-(btn(5)?1:0))*14*dt));
+    syncCamUI();
+  }
+
+  // ボタン（押した瞬間だけ反応）
+  var pressed=function(idx){
+    var now=btn(idx), was=!!padPrevButtons[idx];
+    padPrevButtons[idx]=now;
+    return now&&!was;
+  };
+  var c0=pressed(0), c1=pressed(1), r11=pressed(11), r9=pressed(9);
+  var confirm=c0||c1;
+  var reset=r11||r9;
+  if(reset) resetCamera();
+  if(confirm){
+    if(state==="active") judge(false);
+    else if(state==="idle"||state==="judged") $("nextBtn").click();
+  }
+}
+
 /* ================= UI描画 ================= */
 function setMsg(text,cls){
   var m=$("msg"); m.textContent=text; m.className=cls||"";
@@ -1043,7 +1149,8 @@ function setPhaseUI(){
 }
 
 /* ================= ラウンド進行 ================= */
-var NPC_STARTS=[[-5,-3],[5,-3],[-6.5,2.5],[6.5,2.5],[-3.5,5.5],[3.5,5.5],[-1.8,-6],[1.8,-6]];
+/* 初期位置は巨大化した中央オメガ（リング半径7）の外側に置く */
+var NPC_STARTS=[[-7.8,-4.7],[7.8,-4.7],[-10,3.9],[10,3.9],[-5.4,8.5],[5.4,8.5],[-2.8,-9.3],[2.8,-9.3]];
 function setupField(keepPositions){
   // 方角: 1回目は北以外（元ツール準拠）、2回目は全方向
   dirIndex = stage===1 ? 1+Math.floor(Math.random()*3) : Math.floor(Math.random()*4);
@@ -1058,7 +1165,7 @@ function setupField(keepPositions){
     : "虫オメガ："+DIRS[dirIndex]+"側に出現";
   // 2回目に移行したら中央オメガは消え、東西南北のどこかに虫オメガが出現
   omega.visible = stage===1;
-  omega.position.set(0,3.1,0);
+  omega.position.set(0,OMEGA_Y,0);
   omega.rotation.y = 0; // 検知方向はカウント0でモニターと一緒に見せる
   bug.visible = stage===2;
   if(stage===2){
@@ -1072,7 +1179,7 @@ function setupField(keepPositions){
       line.visible=false; // 鎖の線はマーカー付与（カウント0）で出す
     });
   }else{
-    coreLight.position.set(0,4,0);
+    coreLight.position.set(0,OMEGA_Y,0);
     chainLines.forEach(function(l){ l.visible=false; });
   }
   buildSpots();
@@ -1271,6 +1378,9 @@ function frame(now){
       }
     }
 
+    /* ゲームパッド（右スティックのカメラ操作もここで反映） */
+    pollGamepad(dt);
+
     /* 自キャラ移動（カメラ基準） */
     var ix=0,iz=0;
     if(keys["w"]||keys["arrowup"]) iz+=1;
@@ -1278,6 +1388,7 @@ function frame(now){
     if(keys["a"]||keys["arrowleft"]) ix-=1;
     if(keys["d"]||keys["arrowright"]) ix+=1;
     ix+=joyVec.x; iz+=-joyVec.y;
+    ix+=padMove.x; iz+=-padMove.y;
     var mag=Math.hypot(ix,iz);
     var moving=false;
     if(mag>0.12){ // カウント前・カウント中も移動できる
@@ -1292,7 +1403,7 @@ function frame(now){
       var targetFace=Math.atan2(mx,mz);
       player.face=angleLerp(player.face,targetFace,Math.min(1,dt*14));
     }
-    // フィールド外・ボス衝突
+    // フィールド外のみ制限。中央オメガはコリジョンなしで通り抜けられる
     var pr=Math.hypot(player.pos.x,player.pos.z);
     if(pr>19.2){ player.pos.x*=19.2/pr; player.pos.z*=19.2/pr; }
     var bob=moving?Math.abs(Math.sin(t*11))*0.09:Math.sin(t*2)*0.02;
@@ -1322,7 +1433,7 @@ function frame(now){
 
     /* ボスの浮遊・回転 */
     if(omega.visible){
-      omega.position.y=3.1+Math.sin(t*1.4)*0.22;
+      omega.position.y=OMEGA_Y+Math.sin(t*1.4)*0.22;
       if(omega.userData.ring){
         omega.userData.ring.rotation.z=t*0.55;
         omega.userData.ring.rotation.x=Math.PI/2.35+Math.sin(t*0.8)*0.16;
