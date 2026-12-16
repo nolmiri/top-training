@@ -63,6 +63,30 @@
     padding:2px 14px; border-radius:8px; background:rgba(255,255,255,.06);
     border:1px solid rgba(255,255,255,.18);
   }
+  /* 自分のデバフ（2D版の表示を下部ドックへ。外周を隠さない） */
+  #debuffRow{ display:flex; align-items:center; justify-content:center; gap:6px; flex-wrap:wrap; }
+  #debuffLabel{ font-size:12px; color:#aebfd6; white-space:nowrap; }
+  #debuffChips{ display:flex; align-items:center; gap:6px; flex-wrap:wrap; justify-content:center; }
+  .debuffChip{
+    display:inline-flex; align-items:center; gap:6px; white-space:nowrap;
+    font-size:13px; font-weight:700; line-height:1.2;
+    padding:4px 10px; border-radius:7px;
+    background:rgba(255,255,255,.06); border:1px solid rgba(255,255,255,.2);
+  }
+  .debuffChip .debuffTime{ font-size:12px; font-weight:700; color:#eef2f8; font-variant-numeric:tabular-nums; }
+  .debuffChip.dynamis{ color:#d8b4fe; border-color:rgba(192,132,252,.55); }
+  .debuffChip.helloNear{ color:#4ade80; border-color:rgba(74,222,128,.55); }
+  .debuffChip.helloFar{ color:#7dd3fc; border-color:rgba(125,211,252,.55); }
+  .debuffChip.none{ color:#8fa3bd; font-weight:400; }
+  /* 虫オメガの線の保持状態 */
+  #tetherStatus{
+    display:none; align-items:center; white-space:nowrap;
+    font-size:13px; font-weight:700; line-height:1.2;
+    padding:5px 11px; border-radius:7px;
+    color:#fdba74; background:rgba(249,115,22,.12); border:1px solid rgba(246,165,76,.6);
+  }
+  #tetherStatus.mine{ color:#fff7ed; background:rgba(234,88,12,.55); border-color:#fdba74; }
+  #tetherStatus.need{ color:#ffe4c7; }
   #timerWrap{ flex:1 1 100%; order:10; height:7px; background:#26334c; border-radius:4px; overflow:hidden; }
   #timerBar{ height:100%; width:100%; background:#57b6ff; border-radius:4px; }
   #timerBar.low{ background:#ff6b6b; }
@@ -151,6 +175,11 @@
   <div id="markerRow">
     <span id="markerLabel">あなたについたマーカー</span>
     <span id="myMarker">—</span>
+    <span id="tetherStatus"></span>
+  </div>
+  <div id="debuffRow">
+    <span id="debuffLabel">自分のデバフ</span>
+    <span id="debuffChips"><span class="debuffChip none">—</span></span>
   </div>
   <div id="timerWrap"><div id="timerBar"></div></div>
   <div id="msg">開始ボタンを押してください</div>
@@ -171,6 +200,7 @@
   WASD：移動（カメラ基準）／ Shift：ダッシュ<br>
   マウスドラッグ：カメラ回転 ／ ホイール：距離<br>
   Enter：その場で判定 ／ R：カメラリセット<br>
+  虫オメガの線：保持者の前を横切ると奪える<br>
   パッド：左スティック移動 ／ 右スティックカメラ<br>
   ○・×：開始・判定 ／ L1・R1：距離 ／ R3：カメラリセット
 </div>
@@ -259,6 +289,7 @@ function partyRoles(st){
 /* ================= 状態 ================= */
 var stage=1, dirIndex=0, state="idle"; // idle|countdown|active|judged
 var myRole=0, lastOK=false, startAt=0, deadline=0, countEnd=0;
+var currentRoles=[]; // 現在の回の全員分のマーカーindex（NPCの線奪取に使う）
 var markersVisible=false;
 
 var SELF_ROLE="D2";
@@ -358,12 +389,16 @@ function floorTexture(yellowLine){
   // 同心円（元ツールのリング: r=24,44,64,84,104,124,144 px → /8 ユニット）
   [3,5.5,8,10.5,13,15.5,18].forEach(function(r){
     ctx.beginPath(); ctx.arc(c,c,r*scale,0,Math.PI*2);
-    if(r===10.5){
-      // 黄色ラインはガイド表示オンのときだけ。オフは実際通り白いライン
-      ctx.strokeStyle=yellowLine?"#ffe052":"rgba(238,242,248,0.9)";
-      ctx.lineWidth=yellowLine?4:3;
+    if(r===10.5 && yellowLine){
+      // 黄色ラインはガイド表示オンのときだけこの1本を強調する
+      ctx.strokeStyle="#ffe052";
+      ctx.lineWidth=4;
     }
-    else { ctx.strokeStyle="rgba(195,201,208,0.5)"; ctx.lineWidth=2.5; }
+    else {
+      // ガイドオフ時は全ての同心円ラインを太さ・色・明るさ・
+      // 透明度まで完全に同一にする（1本だけ白く明るくしない）
+      ctx.strokeStyle="rgba(195,201,208,0.5)"; ctx.lineWidth=2.5;
+    }
     ctx.stroke();
   });
   ctx.beginPath(); ctx.arc(c,c,3*scale,0,Math.PI*2);
@@ -785,14 +820,128 @@ function buildBug(){
 var omega=buildOmega(); scene.add(omega);
 var bug=buildBug(); bug.visible=false; scene.add(bug);
 
-/* 鎖の線（2回目: 虫オメガ→鎖位置） */
-var chainLines=[];
+/* 虫オメガの線（テザー、2回目）
+   線は2本、ランダムなメンバー2人につく。保持者の前（虫オメガと
+   保持者の間）を横切ると、その人が線を奪う。鎖担当が最終的に
+   保持しているのが正解で、判定にも保持状態を反映する。 */
+var tethers=[]; // {mesh, orb, holder(メンバーindex or -1), cooldownUntil}
 for(var ci=0;ci<2;ci++){
   var lineMesh=new THREE.Mesh(
-    new THREE.CylinderGeometry(0.055,0.055,1,8),
-    new THREE.MeshBasicMaterial({color:0xc084fc,transparent:true,opacity:0.9})
+    new THREE.CylinderGeometry(0.075,0.075,1,10),
+    new THREE.MeshBasicMaterial({color:0xf6a54c,transparent:true,opacity:0.95})
   );
-  lineMesh.visible=false; scene.add(lineMesh); chainLines.push(lineMesh);
+  lineMesh.visible=false; lineMesh.renderOrder=5; scene.add(lineMesh);
+  var orbMesh=new THREE.Mesh(
+    new THREE.SphereGeometry(0.24,16,12),
+    new THREE.MeshBasicMaterial({color:0xffc98a,transparent:true,opacity:0.95})
+  );
+  orbMesh.visible=false; orbMesh.renderOrder=5; scene.add(orbMesh);
+  tethers.push({mesh:lineMesh,orb:orbMesh,holder:-1,cooldownUntil:0,flashUntil:0});
+}
+function memberPos(idx){ return idx===selfIndex() ? player.pos : npcs[idx].pos; }
+/* 前フレーム位置。線の奪取は「前を横切る」動きで起きるものとし、
+   線の近くに立ち止まっているだけでは奪わない（散開位置に立った
+   NPCが線を奪い返し続けるのを防ぐ）。 */
+var prevMemberPos=[null,null,null,null,null,null,null,null];
+function memberMoved(idx){
+  var prev=prevMemberPos[idx];
+  if(!prev) return false;
+  var p=memberPos(idx);
+  return Math.hypot(p.x-prev.x,p.z-prev.z)>0.008;
+}
+function snapshotMemberPos(){
+  for(var i=0;i<8;i++){
+    var p=memberPos(i);
+    prevMemberPos[i]={x:p.x,z:p.z};
+  }
+}
+function holdsTether(idx){
+  return tethers.some(function(th){ return th.holder===idx; });
+}
+function updateTetherStatus(){
+  var el=$("tetherStatus");
+  if(stage!==2 || !markersVisible){ el.style.display="none"; el.className=""; return; }
+  el.style.display="inline-flex";
+  if(holdsTether(selfIndex())){
+    el.textContent="線：自分が保持中";
+    el.className="mine";
+  }else if(myRole<2){
+    el.textContent="線：保持者の前を横切って奪ってください";
+    el.className="need";
+  }else{
+    el.textContent="線：他のメンバーが保持中";
+    el.className="";
+  }
+}
+/* 線の付与：ランダムな2人につく。付与直後は猶予を置き、
+   たまたま線上にいた人が即座に奪わないようにする。 */
+function assignTethers(now){
+  var holders=shuffle([0,1,2,3,4,5,6,7]).slice(0,2);
+  tethers.forEach(function(th,k){
+    th.holder=holders[k];
+    th.cooldownUntil=now+800;
+    th.flashUntil=0;
+    th.mesh.visible=true;
+    th.orb.visible=true;
+  });
+  updateTetherStatus();
+}
+function clearTethers(){
+  tethers.forEach(function(th){
+    th.holder=-1;
+    th.mesh.visible=false;
+    th.orb.visible=false;
+  });
+  updateTetherStatus();
+}
+/* 奪取判定：保持者以外の誰かが、虫オメガと保持者を結ぶ線分の
+   すぐ近く（保持者より手前）に入ったら線が移る。自キャラも
+   NPCも同じルール。すでに別の線を持っている人は奪わない。 */
+function checkTetherSteal(now){
+  if(stage!==2 || state!=="active" || !markersVisible) return;
+  var bx=bug.position.x, bz=bug.position.z;
+  tethers.forEach(function(th){
+    if(th.holder<0 || now<th.cooldownUntil) return;
+    var hp=memberPos(th.holder);
+    var vx=hp.x-bx, vz=hp.z-bz;
+    var len2=vx*vx+vz*vz;
+    if(len2<0.01) return;
+    for(var idx=0;idx<8;idx++){
+      if(idx===th.holder || holdsTether(idx) || !memberMoved(idx)) continue;
+      var p=memberPos(idx);
+      var t=((p.x-bx)*vx+(p.z-bz)*vz)/len2;
+      if(t<0.02 || t>0.93) continue;              // 保持者より手前だけ
+      var cx=bx+vx*t, cz=bz+vz*t;
+      if(Math.hypot(p.x-cx,p.z-cz)>1.05) continue; // 線のすぐ近く
+      if(Math.hypot(p.x-hp.x,p.z-hp.z)<1.35) continue; // 保持者に近すぎる場合は対象外
+      var prev=th.holder;
+      th.holder=idx;
+      th.cooldownUntil=now+800;
+      th.flashUntil=now+450;
+      if(idx===selfIndex()) beep(1180,0.14);
+      else if(prev===selfIndex()) beep(520,0.18);
+      updateTetherStatus();
+      break;
+    }
+  });
+}
+/* 線の描画を保持者の現在位置に追従させる */
+function updateTetherMeshes(now,t){
+  if(stage!==2) return;
+  var from=new THREE.Vector3(bug.position.x,bug.position.y-0.2,bug.position.z);
+  tethers.forEach(function(th){
+    if(th.holder<0){ th.mesh.visible=false; th.orb.visible=false; return; }
+    var hp=memberPos(th.holder);
+    var to=new THREE.Vector3(hp.x,1.45,hp.z);
+    setBeam(th.mesh,from,to);
+    th.mesh.visible=true;
+    th.orb.visible=true;
+    th.orb.position.copy(to);
+    var pulse=1+Math.sin(t*7)*0.18;
+    th.orb.scale.set(pulse,pulse,pulse);
+    th.mesh.material.color.set(now<th.flashUntil?0xffffff:0xf6a54c);
+    th.mesh.material.opacity=0.82+Math.sin(t*6)*0.13;
+  });
 }
 function setBeam(mesh,from,to){
   var dir=new THREE.Vector3().subVectors(to,from);
@@ -1148,6 +1297,53 @@ function setPhaseUI(){
   $("bossLabel").textContent=stage===1?"検知オメガ":"虫オメガ";
 }
 
+/* ================= 自分のデバフ表示 =================
+   2D版にあった表示を下部ドックに出す：デュナミスのスタック数と、
+   ハロワⅠ/Ⅱ＋ニア/ファー。ハロワⅡは1回目の時点から見えるので、
+   2回目の位置（ニア/ファー）を先に予測できる。残り時間は
+   このツールの進行（カウント＋制限時間）で、そのハロワが
+   処理される回までの秒数。 */
+var debuffsActive=false, helloTimerEl=null;
+function stageRemainingSec(now){
+  if(state==="countdown") return Math.max(0,(countEnd-now)/1000)+currentTimeLimit();
+  if(state==="active") return Math.max(0,(deadline-now)/1000);
+  return null;
+}
+function helloRemainingSec(now){
+  var h=party[selfIndex()].h;
+  if(h<0) return null;
+  var remain=stageRemainingSec(now);
+  if(remain===null) return null;
+  if(h>=2 && stage===1) remain+=TIME_LIMITS[1]; // 2回目で処理される
+  return remain;
+}
+function renderDebuffs(){
+  var wrap=$("debuffChips");
+  helloTimerEl=null;
+  if(!debuffsActive || !party.length){
+    wrap.innerHTML='<span class="debuffChip none">—</span>';
+    return;
+  }
+  var si=selfIndex(), me=party[si];
+  var dynamis=me.d+(stage===2 && solutions[0].c.indexOf(si)<0 ? 1 : 0);
+  var html='<span class="debuffChip dynamis">デュナミス '+dynamis+'</span>';
+  var h=me.h, shown=h>=0 && (stage===1 || h>=2);
+  if(shown){
+    var far=(h%2===1);
+    html+='<span class="debuffChip '+(far?"helloFar":"helloNear")+'">'
+      +"ハロワ"+(h<2?"Ⅰ":"Ⅱ")+" "+(far?"ファー":"ニア")
+      +' <span class="debuffTime" id="helloTime"></span></span>';
+  }
+  wrap.innerHTML=html;
+  helloTimerEl=document.getElementById("helloTime");
+  updateDebuffTimers(performance.now());
+}
+function updateDebuffTimers(now){
+  if(!helloTimerEl) return;
+  var remain=helloRemainingSec(now);
+  helloTimerEl.textContent=remain===null?"":"残り "+remain.toFixed(1)+"秒";
+}
+
 /* ================= ラウンド進行 ================= */
 /* 初期位置は巨大化した中央オメガ（リング半径7）の外側に置く */
 var NPC_STARTS=[[-7.8,-4.7],[7.8,-4.7],[-10,3.9],[10,3.9],[-5.4,8.5],[5.4,8.5],[-2.8,-9.3],[2.8,-9.3]];
@@ -1173,15 +1369,12 @@ function setupField(keepPositions){
     bug.position.set(bp.x,2.4,bp.z);
     bug.rotation.y = Math.atan2(-bp.x,-bp.z);
     coreLight.position.set(bp.x,4,bp.z);
-    chainLines.forEach(function(line,k){
-      var sp=spotPos(2,k,dirIndex);
-      setBeam(line,new THREE.Vector3(bp.x,2.2,bp.z),new THREE.Vector3(sp.x,1.4,sp.z));
-      line.visible=false; // 鎖の線はマーカー付与（カウント0）で出す
-    });
   }else{
     coreLight.position.set(0,OMEGA_Y,0);
-    chainLines.forEach(function(l){ l.visible=false; });
   }
+  // 線はマーカー付与と同時にランダムなメンバーへつく。それまでは出さない
+  markersVisible=false;
+  clearTethers();
   buildSpots();
   // 自キャラ・NPCを初期位置へ（2回目へのシームレス移行時は
   // 1回目の散開位置のままにして、テレポートさせない）
@@ -1201,8 +1394,10 @@ function setupField(keepPositions){
   markersVisible=false;
 }
 function beginRound(seamless){
+  debuffsActive=true; // デバフはカウント中から見える（2回目の予測に使える）
   setPhaseUI();
   setupField(!!seamless);
+  renderDebuffs();
   $("myMarker").textContent="—";
   $("myMarker").style.color="";
   $("hint").textContent="";
@@ -1226,6 +1421,7 @@ function beginRound(seamless){
 }
 function assignMarkers(seamless){
   var roles=partyRoles(stage), si=selfIndex();
+  currentRoles=roles;
   myRole=roles[si];
   markersVisible=true;
   // カウント0：検知モニター出現（地面表示は候補位置オンのときだけ）
@@ -1234,7 +1430,9 @@ function assignMarkers(seamless){
     omega.rotation.y = -dirIndex*Math.PI/2;
     $("bossLabel").textContent = "検知オメガ："+DIRS[dirIndex]+"側にモニター";
   }else{
-    chainLines.forEach(function(l){ l.visible=true; });
+    // 虫オメガの線がランダムな2人につく。鎖担当は前を横切って奪う
+    assignTethers(performance.now());
+    renderDebuffs(); // デュナミスの増加とハロワⅠの消滅を反映
   }
   var mm=$("myMarker");
   mm.textContent = MARKERS[myRole];
@@ -1250,7 +1448,9 @@ function assignMarkers(seamless){
   });
   setMsg(stage===1
     ? "検知モニターは"+DIRS[dirIndex]+"側　―　正しい散開位置へ移動してください"
-    : "正しい散開位置へ移動してください");
+    : (myRole<2
+      ? "虫オメガの線がランダムなメンバーにつきました　―　保持者の前を横切って線を奪い、鎖の位置へ"
+      : "虫オメガの線がランダムなメンバーにつきました　―　正しい散開位置へ移動してください"));
   state="active";
   startAt=performance.now();
   var limit=currentTimeLimit();
@@ -1271,7 +1471,11 @@ function judge(timedOut){
   });
   var inSpot=bestD<=2.6;
   var hitDetection=inDetectionArea(player.pos);
-  var ok=inSpot && isCorrectSpot(best.idx) && !hitDetection;
+  // 2回目は線の保持も判定する：鎖担当は線を持っていること、
+  // それ以外は線を持っていないこと
+  var iHold=stage===2 && holdsTether(selfIndex());
+  var tetherOK=stage!==2 || (myRole<2 ? iHold : !iHold);
+  var ok=inSpot && isCorrectSpot(best.idx) && !hitDetection && tetherOK;
   lastOK=ok;
   paintSpots(true);
   var sec=elapsed.toFixed(2)+"秒";
@@ -1281,7 +1485,9 @@ function judge(timedOut){
     beep(880,0.16); setTimeout(function(){beep(1320,0.22);},130);
   }else{
     var why=hitDetection?"検知エリアに当たっています！"
-      :(timedOut?"時間切れ！":(inSpot?"不正解！":"位置がずれています！"));
+      :(!tetherOK?(myRole<2?"線を取れていません！保持者の前を横切って奪ってください"
+                           :"線を持ったままです！鎖担当に奪ってもらってください")
+      :(timedOut?"時間切れ！":(inSpot?"不正解！":"位置がずれています！")));
     setMsg(why+" 緑色のリングが正解位置です　"+sec,"ng");
     beep(220,0.35,"sawtooth");
   }
@@ -1300,7 +1506,8 @@ function judge(timedOut){
     stage=2;
     beginRound(true);
     setMsg("正解！ "+(okExtra?okExtra+" ":"")+okSec+
-      " → 2回目：虫オメガは"+DIRS[dirIndex]+"側。正しい散開位置へ","ok");
+      " → 2回目：虫オメガは"+DIRS[dirIndex]+"側。線はランダムなメンバーについています"+
+      (myRole<2?"。保持者の前を横切って線を奪い、鎖の位置へ":"。正しい散開位置へ"),"ok");
     $("hint").textContent="";
   }else{
     // 1回目で間違えたらそこで止まる（2回目終了時もここ）
@@ -1412,12 +1619,40 @@ function frame(now){
     if(player.mesh.userData.selRing)
       player.mesh.userData.selRing.material.opacity=0.65+Math.sin(t*5)*0.3;
 
-    /* NPC移動 */
+    /* NPC移動
+       2回目、線を持っていない鎖担当NPCは、保持者の前（虫オメガ寄り）
+       へ回り込んで線を奪ってから鎖の位置へ向かう。 */
+    var npcGoals={};
+    if(stage===2 && state==="active" && markersVisible){
+      var chainSet=solutions[1].c, si2=selfIndex();
+      var needy=tethers.filter(function(th){ return th.holder>=0 && chainSet.indexOf(th.holder)<0; });
+      var claimed=[];
+      npcs.forEach(function(npc){
+        if(npc.idx===si2 || chainSet.indexOf(npc.idx)<0 || holdsTether(npc.idx)) return;
+        var bestTh=null,bestDist=1e9;
+        needy.forEach(function(th){
+          if(claimed.indexOf(th)>=0) return;
+          var hp=memberPos(th.holder);
+          var d=Math.hypot(hp.x-npc.pos.x,hp.z-npc.pos.z);
+          if(d<bestDist){ bestDist=d; bestTh=th; }
+        });
+        if(!bestTh) return;
+        claimed.push(bestTh);
+        var hp2=memberPos(bestTh.holder);
+        var vx=bug.position.x-hp2.x, vz=bug.position.z-hp2.z;
+        var vl=Math.hypot(vx,vz)||1;
+        var gx=hp2.x+vx/vl*2.4, gz=hp2.z+vz/vl*2.4;
+        var gr=Math.hypot(gx,gz);
+        if(gr>19.2){ gx*=19.2/gr; gz*=19.2/gr; }
+        npcGoals[npc.idx]={x:gx,z:gz};
+      });
+    }
     npcs.forEach(function(npc){
-      if(npc.target && state==="active"){
+      var goal=npcGoals[npc.idx]||npc.target;
+      if(goal && state==="active"){
         if(npc.delay>0) npc.delay-=dt;
         else{
-          var dx=npc.target.x-npc.pos.x, dz=npc.target.z-npc.pos.z;
+          var dx=goal.x-npc.pos.x, dz=goal.z-npc.pos.z;
           var d=Math.hypot(dx,dz);
           if(d>0.08){
             var sp=Math.min(d,6.2*dt);
@@ -1444,6 +1679,12 @@ function frame(now){
     if(bug.visible){
       bug.position.y=2.4+Math.sin(t*2.2)*0.16;
     }
+    /* 虫オメガの線：奪取判定と保持者への追従 */
+    checkTetherSteal(now);
+    snapshotMemberPos();
+    updateTetherMeshes(now,t);
+    /* 自分のデバフの残り時間 */
+    updateDebuffTimers(now);
     if(detection.visible){
       detection.children[0].material.opacity=0.30+Math.sin(t*3.2)*0.07;
     }
